@@ -1,0 +1,143 @@
+#include <WiFi.h>
+#include <ESP_Mail_Client.h>
+#include <Wire.h>
+#include <LiquidCrystal_I2C.h>
+
+// ---------- WiFi & SMTP Setup ----------
+#define WIFI_SSID "iQOO Neo6"
+#define WIFI_PASSWORD "12345678"
+
+#define SMTP_HOST "smtp.gmail.com"
+#define SMTP_PORT 465
+#define AUTHOR_EMAIL "mohamedaasiqa23cb@psnacet.edu.in"   // Sender Gmail
+#define AUTHOR_PASSWORD "cobu bfya nlxg dfwq"             // Gmail App Password
+#define RECIPIENT_EMAIL "aasiqmohamed6@gmail.com"         // Receiver Email
+
+// ---------- MQ-5 Setup ----------
+#define MQ5_PIN 34
+int gasValue = 0;
+int thresholdValue = 400;
+
+// ---------- LCD Setup ----------
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// ---------- SMTP Session ----------
+SMTPSession smtp;
+void smtpCallback(SMTP_Status status);
+
+void setup() {
+  Serial.begin(115200);
+  delay(1000);
+
+  // LCD Init
+  lcd.init();
+  lcd.backlight();
+  lcd.setCursor(0, 0);
+  lcd.print("ESP32 + MQ5");
+  lcd.setCursor(0, 1);
+  lcd.print("Connecting WiFi");
+
+  // WiFi Init
+  WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println("\n✅ WiFi Connected!");
+  Serial.print("IP Address: ");
+  Serial.println(WiFi.localIP());
+
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("WiFi Connected");
+  lcd.setCursor(0, 1);
+  lcd.print(WiFi.localIP());
+  delay(2000);
+  lcd.clear();
+}
+
+void loop() {
+  gasValue = analogRead(MQ5_PIN);
+  Serial.print("Gas Value: ");
+  Serial.println(gasValue);
+
+  // ---- Show SMOKE LEVEL ----
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Smoke Level:");
+  lcd.setCursor(0, 1);
+  lcd.print(gasValue);
+  delay(2000);
+
+  // ---- Show AIR QUALITY ----
+  lcd.clear();
+  lcd.setCursor(0, 0);
+  lcd.print("Air Quality:");
+
+  String airQuality;
+  if (gasValue < 200) airQuality = "Good";
+  else if (gasValue < 400) airQuality = "Moderate";
+  else airQuality = "Poor";
+
+  lcd.setCursor(0, 1);
+  lcd.print(airQuality);
+  delay(2000);
+
+  // ---- Check Threshold and Alert ----
+  if (gasValue > thresholdValue) {
+    Serial.println("⚠️ WARNING: Smoke Level HIGH!");
+    lcd.clear();
+    lcd.setCursor(0, 0);
+    lcd.print("!!! WARNING !!!");
+    lcd.setCursor(0, 1);
+    lcd.print("Level: ");
+    lcd.print(gasValue);
+
+    // Send Email Alert
+    sendEmailAlert(gasValue);
+
+    delay(10000); // avoid spamming emails
+  }
+}
+
+void sendEmailAlert(int value) {
+  Serial.println("📧 Sending Email Alert...");
+
+  smtp.callback(smtpCallback);
+
+  ESP_Mail_Session session;
+  session.server.host_name = SMTP_HOST;
+  session.server.port = SMTP_PORT;
+  session.login.email = AUTHOR_EMAIL;
+  session.login.password = AUTHOR_PASSWORD;
+  session.login.user_domain = "";
+
+  SMTP_Message message;
+  message.sender.name = "ESP32 Gas Alert";
+  message.sender.email = AUTHOR_EMAIL;
+  message.subject = "⚠️ Gas Alert!";
+  message.addRecipient("User", RECIPIENT_EMAIL);
+
+  String body = "Warning! Gas Level High.\n";
+  body += "Current Value: " + String(value);
+  body += "\n\nPlease check your environment immediately!";
+  message.text.content = body.c_str();
+
+  if (!smtp.connect(&session)) {
+    Serial.println("❌ Error connecting to SMTP server");
+    return;
+  }
+
+  if (!MailClient.sendMail(&smtp, &message)) {
+    Serial.print("❌ Error sending email: ");
+    Serial.println(smtp.errorReason());
+  }
+}
+
+void smtpCallback(SMTP_Status status) {
+  Serial.println(status.info());
+  if (status.success()) {
+    Serial.println("✅ Email Sent Successfully!");
+  }
+}
